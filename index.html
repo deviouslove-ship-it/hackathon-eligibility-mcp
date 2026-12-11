@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hackathon Eligibility MCP — Demo</title>
+<style>
+  body { background:#0d1117; color:#e6edf3; font-family:system-ui,sans-serif;
+         max-width:860px; margin:0 auto; padding:32px 20px 64px; line-height:1.55; }
+  h1 { margin-bottom:4px; } .sub { color:#58a6ff; margin-top:0; }
+  textarea { width:100%; height:180px; background:#161b22; color:#e6edf3;
+             border:1px solid #30363d; border-radius:8px; padding:12px; box-sizing:border-box; }
+  label { display:block; margin:16px 0 6px; color:#8b949e; font-size:14px; }
+  select, input { background:#161b22; color:#e6edf3; border:1px solid #30363d;
+                  border-radius:6px; padding:8px; }
+  button { background:#238636; color:#fff; border:0; border-radius:8px;
+           padding:12px 28px; font-size:16px; cursor:pointer; margin-top:20px; }
+  pre { background:#161b22; border:1px solid #30363d; border-radius:8px;
+        padding:16px; overflow-x:auto; white-space:pre-wrap; }
+  .verdict { font-size:28px; font-weight:700; margin:24px 0 8px; }
+  .eligible { color:#3fb950; } .ineligible { color:#f85149; } .unverified { color:#d29922; }
+  code { background:#161b22; padding:2px 6px; border-radius:4px; }
+</style>
+</head>
+<body>
+<h1>Hackathon Eligibility MCP</h1>
+<p class="sub">Can you actually enter that hackathon?</p>
+<p>Paste the <strong>official rules text</strong> of a hackathon, set your profile,
+and get a verdict with quoted evidence — or an honest <em>unverified</em> instead of a guess.
+This page is a browser demo of the same logic the MCP server runs
+(<code>python3 server.py</code>, zero dependencies).</p>
+
+<label>Sample cases</label>
+<select id="sample">
+  <option value="">— paste your own rules below —</option>
+  <option value="amplify">Amplify Your Ideas (AWS) — Vietnam excluded</option>
+  <option value="pico">Build with AI – PICO — limited country list</option>
+  <option value="stack48">Agent Stack 48 — global, eligible</option>
+  <option value="student">GitHub Student Developer Pack — students only</option>
+  <option value="vague">Vague announcement — unverified</option>
+</select>
+
+<label>Official rules text</label>
+<textarea id="rules" placeholder="Paste the eligibility section of the official rules page here..."></textarea>
+
+<label>Country of residence</label>
+<input id="country" value="Vietnam">
+<label>Age</label>
+<input id="age" type="number" value="30">
+<label>Status</label>
+<select id="student"><option value="false">Working (not a student)</option>
+<option value="true">Student</option></select>
+<br>
+<button id="run">Check eligibility</button>
+<div id="out"></div>
+
+<script>
+const SAMPLES = {
+  amplify: "Eligibility. The contest is open to individuals who are at least 18 years of age. The contest is not open to residents of the following countries: Cuba, Iran, North Korea, Syria, Russia, Belarus, Myanmar, Vietnam. Submissions close on January 15, 2027 at 11:59 PM PT.",
+  pico: "Eligibility. This hackathon is open only to legal residents of the United States, Canada, United Kingdom, Germany, France, Spain, Italy, Netherlands, Poland, Ireland, Sweden, Norway, Denmark, Finland, Austria, Belgium, Portugal, Greece, Czech Republic, Romania, and Hungary who are at least 18 years old. Submissions are due by February 1, 2027 at 5:00 PM EST.",
+  stack48: "Agent Stack 48 is a global online hackathon open to participants worldwide. Participants must be at least 18 years old. Submissions must be submitted before December 13, 2026 at 3:00 PM UTC.",
+  student: "The GitHub Student Developer Pack is available to students only. You must be a currently enrolled student at an accredited educational institution and verify your student status.",
+  vague: "Join our exciting innovation challenge and build something amazing with AI. Great prizes await the winning teams. Stay tuned for more details."
+};
+const COUNTRIES = ["Vietnam","Viet Nam","United States","Canada","United Kingdom","Germany","France","Spain","Italy","Netherlands","Poland","Ireland","Sweden","Norway","Denmark","Finland","Austria","Belgium","Portugal","Greece","Czech Republic","Romania","Hungary","Cuba","Iran","North Korea","Syria","Russia","Belarus","Myanmar","India","China","Japan","Australia","Brazil","Indonesia","Philippines","Thailand","Singapore","Malaysia"];
+const canon = n => n.toLowerCase() === "viet nam" ? "Vietnam" : n;
+
+document.getElementById("sample").onchange = e => {
+  if (SAMPLES[e.target.value]) document.getElementById("rules").value = SAMPLES[e.target.value];
+};
+
+document.getElementById("run").onclick = () => {
+  const text = document.getElementById("rules").value;
+  const country = canon(document.getElementById("country").value.trim());
+  const age = parseInt(document.getElementById("age").value, 10);
+  const isStudent = document.getElementById("student").value === "true";
+  const sentences = text.replace(/\s+/g, " ").split(/(?<=[.!?])\s+/).filter(Boolean);
+  const reasons = [], evidence = [], missing = [];
+  let hardFail = false, countryKnown = false;
+
+  for (const s of sentences) {
+    const low = s.toLowerCase();
+    const named = COUNTRIES.filter(c => new RegExp("(?<![a-z])" + c.toLowerCase() + "(?![a-z])").test(low)).map(canon);
+    if (named.length && /not (open|available|eligible)|excluded|may not (enter|participate)/.test(low)) {
+      evidence.push(s); countryKnown = true;
+      if (named.includes(country)) { hardFail = true; reasons.push(country + " is named in the excluded-country list."); }
+    } else if (named.length && /open only to|limited to|must be (a )?(legal )?residents? of|open to (legal )?residents? of/.test(low)) {
+      evidence.push(s); countryKnown = true;
+      if (!named.includes(country)) { hardFail = true; reasons.push("Entry is limited to " + named.join(", ") + "; " + country + " is not listed."); }
+      else reasons.push(country + " is in the allowed-country list.");
+    } else if (/worldwide|global|anywhere in the world/.test(low)) {
+      evidence.push(s); countryKnown = true;
+      reasons.push("Rules describe worldwide entry and do not name " + country + " as excluded.");
+    }
+    if (/students? only|must be (a |an )?(currently )?enrolled student|verify (your )?student/.test(low)) {
+      evidence.push(s);
+      if (!isStudent) { hardFail = true; reasons.push("Rules require student status; profile is not a student."); }
+    }
+    const ageMatch = low.match(/(?:at least|must be|aged?)\s+(\d{1,2})/) || low.match(/(\d{1,2})\s*(?:years?\s*(?:old|of age)\s*(?:or older|\+)|\+)/);
+    if (ageMatch) {
+      evidence.push(s);
+      const min = parseInt(ageMatch[1], 10);
+      if (isNaN(age)) missing.push("profile.age (rules require >= " + min + ")");
+      else if (age < min) { hardFail = true; reasons.push("Rules require age >= " + min + "."); }
+      else reasons.push("Age requirement (>= " + min + ") is met.");
+    }
+  }
+  if (!countryKnown) missing.push("country eligibility (rules name neither excluded nor allowed countries, nor worldwide entry)");
+  const verdict = hardFail ? "ineligible" : (missing.length ? "unverified" : "eligible");
+  document.getElementById("out").innerHTML =
+    '<div class="verdict ' + verdict + '">' + verdict + "</div>" +
+    "<pre>" + JSON.stringify({verdict, reasons, evidence, missing_info: missing}, null, 2)
+      .replace(/</g, "&lt;") + "</pre>" +
+    "<p>Based only on the text supplied. Always confirm on the official rules page.</p>";
+};
+</script>
+</body>
+</html>
