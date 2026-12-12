@@ -68,6 +68,50 @@ python3 -m unittest discover -s tests -v
 
 Then an agent workflow looks like: *scan listings → fetch each official rules page → `check_eligibility` with the user's profile → only recommend `eligible` events, surface `unverified` ones with their missing pieces, and drop `ineligible` ones with the quoted reason.*
 
+## LangGraph agent layer
+
+`langgraph_agent.py` wraps the three tools in a real [LangGraph](https://github.com/langchain-ai/langgraph) `StateGraph`, so the full check runs as explicit, inspectable agent steps with typed state carried between nodes:
+
+```
+extract_deadlines -> list_excluded_countries -> check_eligibility
+    -> (verdict == "unverified") flag_missing_info -> summarize
+    -> (otherwise) --------------------------------> summarize
+```
+
+LangGraph orchestrates the steps; the verdict still comes from the deterministic core, so `unverified` stays `unverified` — the graph just routes it through a `flag_missing_info` node that turns each missing piece into a concrete next step instead of letting an agent paper over the gap.
+
+This layer is the project's only dependency, and it is optional: the MCP server, CLI and core stay zero-dependency.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-langgraph.txt   # langgraph==1.3.2
+
+# Run the graph over all six bundled real cases
+.venv/bin/python langgraph_agent.py --demo
+
+# One rules file, full structured JSON report
+.venv/bin/python langgraph_agent.py examples/amplify-your-ideas.txt --json
+```
+
+Real output from `--demo` (profile: Vietnam, 30, working):
+
+```
+=== Amplify Your Ideas (AWS) — Vietnam excluded
+    graph: extract_deadlines -> list_excluded_countries -> check_eligibility -> summarize
+    verdict: ineligible   deadline_vn: 2027-01-16T14:59:00+07:00
+    - Vietnam is named in the rules' excluded-country list.
+    - Age requirement (>= 18) is met.
+
+=== Vague rules page — must return unverified
+    graph: extract_deadlines -> list_excluded_countries -> check_eligibility -> flag_missing_info -> summarize
+    verdict: unverified   deadline_vn: None
+    ? missing: country eligibility (rules text names neither excluded nor allowed countries, nor worldwide entry)
+    ? missing: submission deadline (not found in supplied rules text)
+    -> Fetch the official rules page and re-run check_eligibility with the full eligibility section.
+```
+
+Programmatic use: `from langgraph_agent import run_agent; report = run_agent(rules_text, profile)` returns the verdict, quoted evidence, deadlines, excluded/allowed country lists, missing info, next steps, and the node trace.
+
 ## Bundled test cases (real, from December 2026)
 
 `examples/` contains sample excerpts paraphrasing official rules verified that week; `tests/` asserts the expected verdict for a Vietnamese working developer:
@@ -89,13 +133,17 @@ eligibility.py   Pure, deterministic core: country-rule extraction
 server.py        MCP server over stdio (JSON-RPC 2.0: initialize,
                  tools/list, tools/call). Optional rules_url fetching.
 cli.py           Human-friendly demo/CLI over the same core.
-tests/           15 tests: real cases, edge cases, MCP protocol session.
+langgraph_agent.py
+                 LangGraph StateGraph agent layer orchestrating the three
+                 tools (optional dependency, requirements-langgraph.txt).
+tests/           19 tests: real cases, edge cases, MCP protocol session,
+                 LangGraph graph runs (skip cleanly without langgraph).
 examples/        Sample rules excerpts used by the demo and tests.
 assets/          Cover image, presentation, demo video.
 demo.html        Static demo page (open locally or via GitHub Pages).
 ```
 
-Why deterministic parsing instead of an LLM call? Eligibility is a compliance question: the same rules text must always produce the same verdict, and every verdict must point at the sentence that decided it. An agent can still use an LLM *around* this tool — to find rules pages, summarize, and explain — while the verdict itself stays auditable.
+Why deterministic parsing instead of an LLM call? Eligibility is a compliance question: the same rules text must always produce the same verdict, and every verdict must point at the sentence that decided it. An agent can still use an LLM *around* this tool — to find rules pages, summarize, and explain — while the verdict itself stays auditable. The bundled LangGraph layer is exactly that orchestration, minus the guessing.
 
 ## Limitations (honest ones)
 

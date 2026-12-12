@@ -1,0 +1,4 @@
+# Optional dependency for the LangGraph agent layer (langgraph_agent.py) only.
+# The MCP server (server.py), CLI (cli.py) and core (eligibility.py) are
+# zero-dependency Python 3.10+ standard library and do not need this file.
+langgraph==1.3.2
